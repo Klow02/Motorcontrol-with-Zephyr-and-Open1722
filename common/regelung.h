@@ -36,8 +36,8 @@
 #define WINKEL_KI                96.0f
 #define WINKEL_KD                19.2f
 #define WINKEL_I_MAX             150.0f
-#define WINKEL_MAX_PROMILLE      800.0f  /* im Winkelmodus nie schneller    */
-#define WINKEL_TOLERANZ_GRAD     0.15f    /* innerhalb: Ziel erreicht, Motor aus */
+#define WINKEL_MAX_PROMILLE      250.0f  /* im Winkelmodus nie schneller    */
+#define WINKEL_TOLERANZ_GRAD     2.0f    /* innerhalb: Ziel erreicht, Motor aus */
 #define MIN_PROMILLE             60.0f   /* darunter bewegt sich der Motor
                                             wegen Haftreibung nicht -> bei
                                             Bedarf mindestens so viel geben  */

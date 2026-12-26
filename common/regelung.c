@@ -56,8 +56,8 @@ float regelung_schritt(struct regelung *r, int betriebsart, float soll,
     }
 
     if (betriebsart == MODE_WINKEL) {
-        float fehler = soll - ist_winkel;
-        float aus = pid_rechnen(&r->pid_winkel, soll, ist_winkel, dt_s);
+    float fehler = remainderf(soll - ist_winkel, 360.0f);
+    float aus = pid_rechnen(&r->pid_winkel, ist_winkel + fehler, ist_winkel, dt_s);
 
         /* Ziel (fast) erreicht: Motor aus und I-Anteil leeren, sonst
          * "brummt" der Motor staendig um die Zielposition. */

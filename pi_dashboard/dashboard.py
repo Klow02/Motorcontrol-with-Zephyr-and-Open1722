@@ -45,11 +45,15 @@ STREAM_ID_REGLER = 0xAABBCCDD03000001
 MSG_ID_SOLLWERT = 0x100
 MSG_ID_MESSWERT = 0x101
 MSG_ID_REGLER = 0x102
+MSG_ID_MOTORDREHZAHL = 0x103    # ESP1: Motordrehzahl + Getriebe-Uebersetzung
 
 MODE_AUS, MODE_DREHZAHL, MODE_WINKEL = 0, 1, 2
 MODE_NAMEN = {MODE_AUS: "AUS", MODE_DREHZAHL: "DREHZAHL", MODE_WINKEL: "WINKEL"}
 
-MAX_RPM = 3000.0           # Eingabegrenze fuer die Drehzahl (U/min)
+# Maximale Drehzahl der MOTORWELLE (U/min). Am Getriebeausgang ist sie um die
+# Uebersetzung kleiner (Motor 3000 U/min bei 30:1 -> Ausgang 100 U/min). Die
+# Uebersetzung meldet ESP1 selbst, hier muss sie nicht eingetragen werden.
+MOTOR_MAX_RPM = 3000.0
 MAX_WINKEL = 36000.0       # Eingabegrenze fuer den Winkel (Grad)
 SENDE_PERIODE_S = 0.1      # Sollwert 10x pro Sekunde senden
 VERLAUF_PUNKTE = 300       # Anzahl Punkte im Diagramm (300 x 0,2 s = 60 s)
@@ -66,6 +70,8 @@ zustand = {
     # was von ESP1 kommt
     "ist_rpm": 0.0,
     "ist_winkel": 0.0,
+    "motor_rpm": 0.0,           # Drehzahl der Motorwelle (vor dem Getriebe)
+    "uebersetzung": 1.0,        # Getriebe 30:1 -> 30.0, kein Getriebe -> 1.0
     "messwert_zeit": 0.0,       # wann zuletzt empfangen (time.time())
     # was von ESP2 kommt
     "regler_modus": MODE_AUS,
@@ -106,6 +112,12 @@ def empfangs_thread():
                         zustand["ist_rpm"] = rpm_centi / 100.0
                         zustand["ist_winkel"] = winkel_centi / 100.0
                         zustand["messwert_zeit"] = time.time()
+                elif erg and erg[0] == MSG_ID_MOTORDREHZAHL:
+                    # Motordrehzahl und Uebersetzung (x1000) von ESP1
+                    motor_centi, uebers_milli = struct.unpack("<ii", erg[1])
+                    with lock:
+                        zustand["motor_rpm"] = motor_centi / 100.0
+                        zustand["uebersetzung"] = max(uebers_milli / 1000.0, 0.001)
             else:
                 erg = rx_regl.lesen(paket)
                 if erg and erg[0] == MSG_ID_REGLER:
@@ -128,7 +140,12 @@ def sende_thread():
         with lock:
             modus, sollwert = zustand["modus"], zustand["sollwert"]
         paket = tx.paket(MSG_ID_SOLLWERT, sollwert_paket_daten(modus, sollwert))
-        sock.sendto(paket, (IP_ESP2, PORT_SOLLWERT))
+        try:
+            sock.sendto(paket, (IP_ESP2, PORT_SOLLWERT))
+        except OSError:
+            # ESP2 gerade nicht erreichbar (z.B. "No route to host", solange er noch
+            # nicht im WLAN ist). Nicht abbrechen, sondern beim naechsten Takt erneut senden.
+            pass
         time.sleep(SENDE_PERIODE_S)
 
 
@@ -176,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 antwort = dict(zustand)
                 antwort["verlauf"] = list(verlauf)
+            # Skalenende der Drehzahl-Anzeige: max. Drehzahl am Getriebeausgang
+            antwort["rpm_max"] = MOTOR_MAX_RPM / antwort["uebersetzung"]
             # "Verbunden", wenn in den letzten 0,5 s etwas ankam
             antwort["esp1_ok"] = jetzt - antwort["messwert_zeit"] < 0.5
             antwort["esp2_ok"] = jetzt - antwort["regler_zeit"] < 0.5
@@ -200,7 +219,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"fehler": "Unbekannte Betriebsart"}, 400)
             return
         # Eingabe auf den erlaubten Bereich begrenzen
-        grenze = MAX_RPM if modus == MODE_DREHZAHL else MAX_WINKEL
+        with lock:
+            uebersetzung = zustand["uebersetzung"]
+        grenze = MOTOR_MAX_RPM / uebersetzung if modus == MODE_DREHZAHL else MAX_WINKEL
         sollwert = max(-grenze, min(grenze, sollwert))
         if modus == MODE_AUS:
             sollwert = 0.0
@@ -255,12 +276,13 @@ SEITE = r"""<!doctype html>
 </div>
 
 <div class="karte zeile" style="justify-content:center">
-  <div class="rund"><div class="klein">Drehzahl (Skala in 1000 U/min)</div><canvas id="rpmdial" width="400" height="400"></canvas></div>
-  <div class="rund"><div class="klein">Winkel</div><canvas id="winkeldial" width="400" height="400"></canvas></div>
+  <div class="rund"><div class="klein">Drehzahl Ausgang (U/min)</div><canvas id="rpmdial" width="400" height="400"></canvas></div>
+  <div class="rund"><div class="klein">Winkel Ausgang</div><canvas id="winkeldial" width="400" height="400"></canvas></div>
 </div>
 
 <div class="karte zeile">
   <div class="kachel"><div class="klein">Sollwert im Regler</div><div class="gross" id="soll">-</div><div class="klein" id="sollinfo">-</div></div>
+  <div class="kachel"><div class="klein">Motordrehzahl (vor Getriebe)</div><div class="gross" id="motorrpm">-</div><div class="klein" id="getriebe">-</div></div>
   <div class="kachel"><div class="klein">Motor-Ansteuerung</div><div class="gross" id="aus">-</div><div class="klein">% PWM</div></div>
 </div>
 
@@ -338,16 +360,27 @@ function rundinstrument(c, ist, soll, ok, cfg){
   g.fillText(cfg.einheit, m, m + r*0.30 + 34);
 }
 
-// Drehzahl: -3000 ... +3000 U/min, Null steht oben (Bogen von -135 bis +135 Grad)
-const RPM_MAX = 3000;
-const rpmTicks = [];
-for(let v = -RPM_MAX; v <= RPM_MAX; v += 250)
-  rpmTicks.push(v % 1000 == 0 ? {v: v, text: String(v/1000)} : {v: v});
+// Drehzahl: -MAX ... +MAX U/min, Null steht oben (Bogen von -135 bis +135 Grad).
+// MAX kommt vom Server (Motor-Maximaldrehzahl / Getriebe-Uebersetzung), die
+// Skala passt sich also automatisch an: 3000 ohne Getriebe, 100 bei 30:1.
+let rpmMax = 3000, rpmTicks = [];
+function rpmSkalaBauen(max){
+  // "schoenen" Abstand der Zahlen waehlen (1, 2 oder 5 mal Zehnerpotenz)
+  const roh = max / 2.5, p = Math.pow(10, Math.floor(Math.log10(roh))), m = roh / p;
+  const gross = (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
+  rpmMax = max; rpmTicks = [];
+  const n = Math.floor(max / gross * 4);           // Anzahl Striche je Seite (4 pro Zahl)
+  for(let i = -n; i <= n; i++){
+    const v = i * gross / 4, w = Math.round(v*100)/100;
+    rpmTicks.push(i % 4 == 0 ? {v: v, text: Math.abs(w) >= 1000 ? (w/1000)+'k' : String(w)} : {v: v});
+  }
+}
+rpmSkalaBauen(rpmMax);
 function zeigeRpm(ist, soll, ok, sollAktiv){
-  const k = v => Math.max(-RPM_MAX, Math.min(RPM_MAX, v));
+  const k = v => Math.max(-rpmMax, Math.min(rpmMax, v));
   rundinstrument(document.getElementById('rpmdial'), k(ist), sollAktiv ? k(soll) : null, ok, {
-    grad: v => k(v) / RPM_MAX * 135, von: -135, bis: 135, ticks: rpmTicks,
-    text: ist.toFixed(0), einheit: 'U/min'
+    grad: v => k(v) / rpmMax * 135, von: -135, bis: 135, ticks: rpmTicks,
+    text: ist.toFixed(rpmMax < 200 ? 1 : 0), einheit: 'U/min'
   });
 }
 
@@ -360,7 +393,7 @@ function zeigeWinkel(ist, soll, ok, sollAktiv){
   const umdr = Math.trunc(ist / 360);     // volle Umdrehungen seit Start
   rundinstrument(document.getElementById('winkeldial'), ist, sollAktiv ? soll : null, ok, {
     grad: v => mod360(v), vollkreis: true, ticks: winkelTicks,
-    text: ist.toFixed(1) + '°', einheit: 'Umdrehungen: ' + umdr
+    text: mod360(ist).toFixed(1) + '°', einheit: 'Umdrehungen: ' + umdr
   });
 }
 zeigeRpm(0, 0, false, false); zeigeWinkel(0, 0, false, false);
@@ -390,6 +423,10 @@ function zeichne(v){
 async function aktualisieren(){
   try{
     const s = await (await fetch('/api/status')).json();
+    // Skala an das Getriebe anpassen (ESP1 meldet die Uebersetzung)
+    if(Math.abs(s.rpm_max - rpmMax) > 1e-6) rpmSkalaBauen(s.rpm_max);
+    document.getElementById('motorrpm').textContent = s.esp1_ok ? s.motor_rpm.toFixed(0) : '-';
+    document.getElementById('getriebe').textContent = s.uebersetzung == 1 ? 'kein Getriebe' : 'Getriebe ' + s.uebersetzung.toFixed(2).replace(/\.?0+$/, '') + ':1';
     // Sollmarke nur im jeweils aktiven Modus zeigen
     zeigeRpm(s.ist_rpm, s.regler_soll, s.esp1_ok, s.esp2_ok && s.regler_modus == 1);
     zeigeWinkel(s.ist_winkel, s.regler_soll, s.esp1_ok, s.esp2_ok && s.regler_modus == 2);

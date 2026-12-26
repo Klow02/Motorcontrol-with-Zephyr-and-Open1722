@@ -60,7 +60,7 @@
  * Wir werten beide Flanken beider Kanaele aus ("4-fach"), dadurch ist
  * die Aufloesung  ENCODER_COUNTS_PER_REV = 4 x PULSES_PER_REV.
  * ENCODER_RICHTUNG: auf -1 setzen, wenn "vorwaerts" negativ zaehlt.       */
-#define ENCODER_PULSES_PER_REV  147
+#define ENCODER_PULSES_PER_REV 3
 #define ENCODER_COUNTS_PER_REV  (4 * ENCODER_PULSES_PER_REV)
 #define ENCODER_RICHTUNG        1
 
@@ -91,8 +91,8 @@
 /* ---------------------------------------------------------------------
  * 5) Zeitverhalten
  * --------------------------------------------------------------------- */
-#define MESS_PERIODE_MS     5   /* ESP1 misst + sendet alle 10 ms (100 Hz) */
-#define REGEL_PERIODE_MS    5   /* ESP2 regelt alle 10 ms (100 Hz)         */
+#define MESS_PERIODE_MS     10   /* ESP1 misst + sendet alle 10 ms (100 Hz) */
+#define REGEL_PERIODE_MS    10   /* ESP2 regelt alle 10 ms (100 Hz)         */
 #define PI_TEILER           5    /* ESP1 schickt nur jede 5. Messung an den
                                     Pi (= 20 Hz): reicht fuer die Anzeige   */
 #define TIMEOUT_MESSWERT_MS 200  /* ESP2: keine Messung -> Motor aus        */
