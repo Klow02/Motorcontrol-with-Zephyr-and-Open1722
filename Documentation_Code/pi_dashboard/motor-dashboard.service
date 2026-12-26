@@ -1,0 +1,34 @@
+## @file motor-dashboard.service
+## @brief systemd unit: starts the web dashboard automatically when the Pi boots.
+##
+## @details
+## Installation on the Pi (adapt User and paths first):
+##   sudo cp motor-dashboard.service /etc/systemd/system/
+##   sudo systemctl daemon-reload
+##   sudo systemctl enable --now motor-dashboard
+## Show the program output / errors:  journalctl -u motor-dashboard -f
+##
+## Meaning of the entries below:
+##   [Unit]    Description : name shown in "systemctl status"
+##             After       : start only after the network is up
+##   [Service] User        : the program runs as this (unprivileged) user
+##             WorkingDirectory : folder with dashboard.py and avtp_motor.py
+##                          (dashboard.py imports avtp_motor from this folder)
+##             ExecStart   : the command that is started
+##             Restart=always : restart the dashboard if it ever crashes
+##   [Install] WantedBy    : start in the normal multi-user boot target
+##
+## systemd-service: starts the dashboard at boot.
+## Adapt the path at ExecStart/WorkingDirectory and the user if necessary.
+[Unit]
+Description=Motorsteuerung Dashboard
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/motorregelung/pi_dashboard
+ExecStart=/usr/bin/python3 dashboard.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

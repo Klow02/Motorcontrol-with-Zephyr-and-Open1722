@@ -1,0 +1,91 @@
+/**
+ * @file    esp32c6_devkitc_esp32c6_hpcore.overlay
+ * @brief   Devicetree overlay of ESP2: pin assignment for the ESP32-C6-DevKitC.
+ *
+ * Pin assignment of ESP2 (controller node) for the ESP32-C6-DevKitC
+ * ==================================================================
+ * The pin numbers are GPIO numbers. The strapping pins GPIO4/5/8/9/15 and
+ * UART0 (GPIO16/17) are avoided.
+ *
+ *   GPIO0  -> motor PWM            (Monster Moto Shield: PWM1 / H-bridge: ENA)
+ *   GPIO1  -> motor INA            (Monster Moto Shield: INA1 / H-bridge: IN1)
+ *   GPIO6  -> motor INB            (Monster Moto Shield: INB1 / H-bridge: IN2)
+ *   GPIO7  -> motor enable         (Monster Moto Shield: EN1/DIAG1)   [optional]
+ *   GPIO2  -> CAN transceiver TXD
+ *   GPIO3  <- CAN transceiver RXD
+ *
+ * Monster Moto Shield: channel 2 (INA2/INB2/PWM2) stays unused.
+ * The shield logic runs at 5 V -> level adaptation is needed, see README.
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/* Root node: add the user-defined node "zephyr,user". motor.c reads the motor
+ * pins from it via DT_PATH(zephyr_user). */
+/ {
+	zephyr,user {
+		/* PWM channel 0 of the LEDC, period 50 us = 20 kHz (not audible).
+		 * Format: <&controller channel period polarity>. */
+		pwms = <&ledc0 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		/* Direction pins of the H-bridge (see motor.h for the truth table) */
+		motor-ina-gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+		motor-inb-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+		/* Only keep the enable pin if your shield/module has one; otherwise
+		 * delete the following line. */
+		motor-en-gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* Pin multiplexer: connects the PWM (LEDC) and CAN (TWAI) peripherals to the pads. */
+&pinctrl {
+	/* LEDC (PWM) output */
+	ledc0_default: ledc0_default {
+		/* LEDC channel 0 on GPIO0, driven as output */
+		group1 {
+			pinmux = <LEDC_CH0_GPIO0>;
+			output-enable;
+		};
+	};
+
+	/* CAN (TWAI) pins */
+	twai0_default: twai0_default {
+		/* Group 1: transmit line, TWAI TX on GPIO2 */
+		group1 {
+			pinmux = <TWAI0_TX_GPIO2>;
+			output-high;            /* CAN is "high" (recessive) when idle */
+		};
+		/* Group 2: receive line, TWAI RX on GPIO3 (pull-up keeps it "high" if unconnected) */
+		group2 {
+			pinmux = <TWAI0_RX_GPIO3>;
+			bias-pull-up;
+		};
+	};
+};
+
+/* LEDC (PWM) controller: enable it, use the pins from above and define channel 0. */
+&ledc0 {
+	pinctrl-0 = <&ledc0_default>;
+	pinctrl-names = "default";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* Channel 0 runs on LEDC timer 0 (matches "ledc0 0" in the pwms property) */
+	channel0@0 {
+		reg = <0x0>;
+		timer = <0>;
+	};
+};
+
+/* CAN (TWAI) controller: use the pin configuration from above, 500 kbit/s. */
+&twai0 {
+	pinctrl-0 = <&twai0_default>;
+	pinctrl-names = "default";
+	bitrate = <500000>;             /* must match CAN_BITRATE in projekt_config.h */
+	status = "okay";
+
+	/* External CAN transceiver chip; its maximum supported bit rate is 1 Mbit/s. */
+	can-transceiver {
+		max-bitrate = <1000000>;
+	};
+};

@@ -1,0 +1,57 @@
+/**
+ * @file    esp32c6_devkitc_esp32c6_hpcore.overlay
+ * @brief   Devicetree overlay of ESP1: pin assignment for the ESP32-C6-DevKitC.
+ *
+ * Pin assignment of ESP1 (encoder node) for the ESP32-C6-DevKitC
+ * ================================================================
+ * The pin numbers are GPIO numbers (not the position in the pin header).
+ * The strapping pins GPIO4/5/8/9/15 and UART0 (GPIO16/17) are avoided.
+ *
+ *   GPIO0  <- encoder channel A   (3.3 V level! see README)
+ *   GPIO1  <- encoder channel B
+ *   GPIO2  -> CAN transceiver TXD
+ *   GPIO3  <- CAN transceiver RXD
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/* Root node: add the user-defined node "zephyr,user". main.c reads the encoder
+ * pins from it via DT_PATH(zephyr_user). */
+/ {
+	zephyr,user {
+		/* Hall encoder: inputs with pull-up (open-collector outputs).
+		 * Format: <&controller pin flags>. Here both pins are on gpio0:
+		 * channel A = GPIO0, channel B = GPIO1. GPIO_PULL_UP enables the
+		 * internal pull-up resistor, GPIO_ACTIVE_HIGH means "high level = 1". */
+		encoder-a-gpios = <&gpio0 0 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		encoder-b-gpios = <&gpio0 1 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+	};
+};
+
+/* Pin multiplexer: connects the CAN (TWAI) controller to the chosen pads. */
+&pinctrl {
+	twai0_default: twai0_default {
+		/* Group 1: transmit line, TWAI TX on GPIO2 */
+		group1 {
+			pinmux = <TWAI0_TX_GPIO2>;
+			output-high;            /* CAN is "high" (recessive) when idle */
+		};
+		/* Group 2: receive line, TWAI RX on GPIO3 (pull-up keeps it "high" if unconnected) */
+		group2 {
+			pinmux = <TWAI0_RX_GPIO3>;
+			bias-pull-up;
+		};
+	};
+};
+
+/* CAN (TWAI) controller: use the pin configuration from above, 500 kbit/s. */
+&twai0 {
+	pinctrl-0 = <&twai0_default>;
+	pinctrl-names = "default";
+	bitrate = <500000>;             /* must match CAN_BITRATE in projekt_config.h */
+	status = "okay";
+
+	/* External CAN transceiver chip; its maximum supported bit rate is 1 Mbit/s. */
+	can-transceiver {
+		max-bitrate = <1000000>;
+	};
+};
